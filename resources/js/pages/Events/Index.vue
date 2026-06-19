@@ -26,20 +26,17 @@ const form = reactive({
 });
 
 const rows = ref<EventRow[]>([]);
-const page = ref(0);
-const lastPage = ref<number | null>(null);
+const cursor = ref<string | null>(null);
 const total = ref<number | null>(null);
 const loadedBytes = ref(0);
 const loadedMs = ref(0);
 const loading = ref(false);
 const hasLoadedOnce = ref(false);
+const hasMore = ref(true);
 
 const sentinel = ref<HTMLElement | null>(null);
 let observer: IntersectionObserver | null = null;
-
-const hasMore = computed(
-    () => lastPage.value === null || page.value < lastPage.value,
-);
+let totalRequestId = 0;
 
 const loadedSize = computed(() => {
     const kb = loadedBytes.value / 1024;
@@ -49,14 +46,8 @@ const loadedSize = computed(() => {
 
 const loadedSeconds = computed(() => (loadedMs.value / 1000).toFixed(1));
 
-async function loadMore() {
-    if (loading.value || !hasMore.value) {
-        return;
-    }
-
-    loading.value = true;
-
-    const params = new URLSearchParams({ page: String(page.value + 1) });
+function filterParams(): URLSearchParams {
+    const params = new URLSearchParams();
 
     if (form.status) {
         params.set('status', form.status);
@@ -66,6 +57,40 @@ async function loadMore() {
         params.set('from', form.from);
     }
 
+    return params;
+}
+
+/**
+ * Fetched separately from loadMore() and never awaited by it — the total
+ * is a COUNT(*) that's slow on the first request for a given filter
+ * combination (the rest are cached server-side), and rows should never
+ * wait on it to render.
+ */
+async function fetchTotal() {
+    const requestId = ++totalRequestId;
+    const response = await fetch(`/events/count?${filterParams().toString()}`, {
+        headers: { Accept: 'application/json' },
+    });
+    const payload = await response.json();
+
+    if (requestId === totalRequestId) {
+        total.value = payload.total;
+    }
+}
+
+async function loadMore() {
+    if (loading.value || (hasLoadedOnce.value && !hasMore.value)) {
+        return;
+    }
+
+    loading.value = true;
+
+    const params = filterParams();
+
+    if (cursor.value) {
+        params.set('cursor', cursor.value);
+    }
+
     try {
         const response = await fetch(`/events/data?${params.toString()}`, {
             headers: { Accept: 'application/json' },
@@ -73,9 +98,8 @@ async function loadMore() {
         const payload = await response.json();
 
         rows.value.push(...payload.data);
-        page.value = payload.current_page;
-        lastPage.value = payload.last_page;
-        total.value = payload.total;
+        cursor.value = payload.next_cursor;
+        hasMore.value = payload.has_more;
         loadedBytes.value += payload.stats.bytes;
         loadedMs.value += payload.stats.ms;
         hasLoadedOnce.value = true;
@@ -86,13 +110,14 @@ async function loadMore() {
 
 function applyFilters() {
     rows.value = [];
-    page.value = 0;
-    lastPage.value = null;
+    cursor.value = null;
     total.value = null;
+    hasMore.value = true;
     loadedBytes.value = 0;
     loadedMs.value = 0;
     hasLoadedOnce.value = false;
     loadMore();
+    fetchTotal();
 }
 
 const statusVariant = (status: string) => {
@@ -123,6 +148,7 @@ onMounted(() => {
     }
 
     loadMore();
+    fetchTotal();
 });
 
 onBeforeUnmount(() => observer?.disconnect());

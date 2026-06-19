@@ -30,16 +30,18 @@ it('returns a json page of events with load stats for lazy loading', function ()
         ->assertOk()
         ->assertJsonStructure([
             'data',
-            'current_page',
-            'last_page',
-            'total',
+            'next_cursor',
+            'has_more',
             'stats' => ['ms', 'bytes'],
         ])
-        ->assertJsonPath('total', 1)
         ->assertJsonPath('data.0.type', 'concert')
         ->assertJsonPath('data.0.name', $event->name)
         ->assertJsonPath('data.0.location.label', 'New York, United States')
         ->assertJsonPath('data.0.user.name', 'Ada Lovelace');
+
+    $this->getJson(route('events.count'))
+        ->assertOk()
+        ->assertJsonPath('total', 1);
 });
 
 it('filters the data endpoint by status', function () {
@@ -49,8 +51,11 @@ it('filters the data endpoint by status', function () {
 
     $this->getJson(route('events.data', ['status' => 'cancelled']))
         ->assertOk()
-        ->assertJsonPath('total', 1)
         ->assertJsonPath('data.0.status', 'cancelled');
+
+    $this->getJson(route('events.count', ['status' => 'cancelled']))
+        ->assertOk()
+        ->assertJsonPath('total', 1);
 });
 
 it('shows an event detail page with its resolved name and location, but never the raw payload', function () {

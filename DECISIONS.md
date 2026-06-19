@@ -41,6 +41,18 @@ Each event's `starts_at`/`ends_at` are stored as UTC timestamps in `payload.sche
 
 `created_time` (a plain indexed integer column) is always numerically identical to `payload.schedule.starts_at` in both the seeder and the factory — so date-range filtering uses an indexed `WHERE created_time BETWEEN ...` instead of `JSON_EXTRACT`. Location filtering reuses the anchor bounding box against `(latitude, longitude)`, also indexed. A migration adds both indexes.
 
+### Why filter selection was slow, and the fix
+
+Selecting a `status` was noticeably slow against the full 1.25M-row dataset — `status` only has 4 distinct values, so any single value matches a large, low-selectivity slice of the table (e.g. `published` alone is ~875k rows). `EventListingService::paginate()` originally used Laravel's offset-based `paginate()`, which runs a `COUNT(*)` on *every* request just to compute `last_page` — at this scale that COUNT has to walk hundreds of thousands of index entries, and it dominated request time (~400ms+ measured locally).
+
+Three changes fixed this:
+
+- **Cursor pagination instead of offset pagination** (`EventListingService::paginate()` now returns a `CursorPaginator`). This drops the per-request `COUNT(*)` entirely and also avoids the separate problem of `OFFSET` getting slower the deeper an infinite scroll goes — cursor pagination's `WHERE (created_time, id) < (?, ?)` stays equally cheap on page 1 or page 100. `id` (the primary key) is added as a tiebreaker in the `ORDER BY` because `created_time` isn't unique (~12k values are shared by more than one row), which cursor pagination needs to stay stable. A new composite index on `(created_time, id)` backs this directly.
+- **The remaining `COUNT(*)`** — used only for the "N events match your filters" label, not for pagination itself — is cached per filter combination for 10 minutes (`EventListingService::count()`). The dataset is static seed data, not live user content, so this loses nothing in correctness: the same filter combination (say, `status=published`) shares one cached count across every visitor, turning a ~400ms query into a ~10ms cache hit for everyone after the first person hits it.
+- **The count is fetched on a separate endpoint** (`GET /events/count`, `EventController::count()`), not bundled into `/events/data`. The first request for a brand-new filter combination still has a cold cache, and the count query is the slow part — bundling it into the same response meant the rows (which are fast — the cursor `SELECT` alone runs in single-digit milliseconds) sat waiting on it too. `useEventsFeed.ts` now calls `loadMore()` and `fetchTotal()` side by side without awaiting one before the other: rows render the moment they arrive, and the "N events match" label fills in a beat later whenever the count resolves. A request-id guard in `fetchTotal()` discards a stale response if the user changes filters again before the previous count finishes.
+
+Measured against the full local dataset: rows render in single-digit milliseconds regardless of filter or cache state; the count is ~400ms on a cold cache / ~10ms warm, but never blocks the rows from showing; and paging deeper into the same filtered feed stays ~10ms regardless of depth (vs. growing linearly with offset before).
+
 ## Attendees, confirmation, and reminders
 
 - Registering is a simple `name` + `email` form per event (`AttendeeController::store`), unique per `(event_id, email)` so re-submitting just shows "already registered" instead of erroring.

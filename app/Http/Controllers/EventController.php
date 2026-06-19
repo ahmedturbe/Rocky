@@ -49,14 +49,24 @@ class EventController extends Controller
 
         return response()->json([
             'data' => $data,
-            'current_page' => $events->currentPage(),
-            'last_page' => $events->lastPage(),
-            'total' => $events->total(),
+            'next_cursor' => $events->nextCursor()?->encode(),
+            'has_more' => $events->hasMorePages(),
             'stats' => [
                 'ms' => (int) round((microtime(true) - $start) * 1000),
                 'bytes' => strlen((string) json_encode($data)),
             ],
         ]);
+    }
+
+    /**
+     * The "N events match your filters" count, split out from data() so a
+     * cold cache for one filter combination (a COUNT(*) over a large,
+     * low-selectivity slice of 1.25M rows) never blocks the rows themselves
+     * from rendering — the frontend fetches this in parallel, not before.
+     */
+    public function count(ListEventsRequest $request): JsonResponse
+    {
+        return response()->json(['total' => $this->listing->count($request)]);
     }
 
     public function show(Event $event): Response

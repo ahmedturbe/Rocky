@@ -8,6 +8,7 @@ Route::redirect('/', '/events')->name('home');
 
 Route::get('events', [EventController::class, 'index'])->name('events.index');
 Route::get('events/data', [EventController::class, 'data'])->name('events.data');
+Route::get('events/count', [EventController::class, 'count'])->name('events.count');
 Route::get('events/{event}', [EventController::class, 'show'])->name('events.show');
 Route::post('events/{event}/attendees', [AttendeeController::class, 'store'])->name('events.attendees.store');
 
