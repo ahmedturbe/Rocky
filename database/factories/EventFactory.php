@@ -19,6 +19,8 @@ class EventFactory extends Factory
         $lat = fake()->latitude();
         $lng = fake()->longitude();
         $startsAt = fake()->numberBetween(strtotime('-1 year'), strtotime('+1 year'));
+        $words = fake()->words(3);
+        $name = ucwords(implode(' ', is_array($words) ? $words : [$words]));
 
         return [
             'user_id' => User::factory(),
@@ -28,7 +30,7 @@ class EventFactory extends Factory
             'latitude' => $lat,
             'longitude' => $lng,
             'payload' => [
-                'name' => ucwords(fake()->words(3, true)),
+                'name' => $name,
                 'category' => $type,
                 'venue' => ['name' => fake()->company(), 'capacity' => fake()->numberBetween(20, 50000)],
                 'location' => ['lat' => $lat, 'lng' => $lng],
